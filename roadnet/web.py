@@ -56,6 +56,9 @@ class WebConsole:
         self.ck_scenario = build_checkpoint_scenario(self._ck_dir)
         self.ck_applied = False
         self.ck_evaluation: dict[str, Any] | None = None
+        from .ad.web import AdConsole
+
+        self.ad = AdConsole()
 
     # ---- 总览 / 反查 ----
     def overview(self) -> dict[str, Any]:
@@ -258,10 +261,54 @@ def make_handler(console: WebConsole) -> type[BaseHTTPRequestHandler]:
                     self._send_json(console.checkpoint_state())
                 elif path == "/api/bench":
                     self._send_json(console.benchmark())
+                elif path == "/api/ad/overview":
+                    self._send_json(console.ad.overview())
+                elif path == "/api/ad/review":
+                    trip_key, creative, err = self._ad_key(qs)
+                    if err:
+                        self._send_json({"error": err}, 400)
+                    else:
+                        self._send_json(console.ad.review_detail(trip_key, creative))
+                elif path == "/api/ad/vouchers":
+                    self._send_json(console.ad.vouchers())
+                elif path == "/api/ad/underplayed":
+                    self._send_json(console.ad.underplayed())
+                elif path == "/api/ad/equiv":
+                    self._send_json(console.ad.equivalence_check())
+                elif path == "/api/ad/blind":
+                    self._send_json(console.ad.blind_check())
+                elif path == "/api/ad/idempotent":
+                    self._send_json(console.ad.idempotency_check())
+                elif path == "/api/ad/perf":
+                    n_vouchers = int(qs.get("vouchers", ["300000"])[0])
+                    self._send_json(console.ad.performance_check(n_vouchers))
                 else:
                     self.send_error(404, "Not found")
             except Exception as exc:  # 控制台接口把错误结构化返回
                 self._send_json({"error": f"{type(exc).__name__}: {exc}"}, 500)
+
+        @staticmethod
+        def _ad_key(qs: dict[str, list[str]]) -> tuple[tuple[str, str, str] | None, str, str]:
+            day = qs.get("day", [""])[0]
+            vehicle = qs.get("vehicle", [""])[0]
+            trip_no = qs.get("trip", [""])[0]
+            creative = qs.get("creative", [""])[0]
+            if not (day and vehicle and trip_no and creative):
+                return None, "", "缺少 day/vehicle/trip/creative 参数"
+            return (day, vehicle, trip_no), creative, ""
+
+        def _read_json_body(self) -> dict[str, Any]:
+            length = int(self.headers.get("Content-Length", 0) or 0)
+            if length <= 0:
+                return {}
+            raw = self.rfile.read(length)
+            try:
+                payload = json.loads(raw.decode("utf-8"))
+            except json.JSONDecodeError as exc:
+                raise ValueError(f"请求体不是合法 JSON: {exc}") from exc
+            if not isinstance(payload, dict):
+                raise ValueError("请求体必须是 JSON 对象")
+            return payload
 
         def do_POST(self) -> None:  # noqa: N802
             parsed = urlparse(self.path)
@@ -270,8 +317,34 @@ def make_handler(console: WebConsole) -> type[BaseHTTPRequestHandler]:
                     self._send_json(console.apply_checkpoint_correction())
                 elif parsed.path == "/api/checkpoint/reset":
                     self._send_json(console.reset_checkpoint())
+                elif parsed.path == "/api/ad/reset":
+                    self._send_json(console.ad.reset())
+                elif parsed.path == "/api/ad/settle":
+                    body = self._read_json_body()
+                    issuer = str(body.get("issuer", "") or body.get("reviewer", ""))
+                    self._send_json(console.ad.settle_all(issuer))
+                elif parsed.path in ("/api/ad/review", "/api/ad/issue"):
+                    body = self._read_json_body()
+                    trip_key = body.get("trip_key")
+                    creative = str(body.get("creative_id", ""))
+                    if not (isinstance(trip_key, list) and len(trip_key) == 3 and creative):
+                        self._send_json(
+                            {"error": "需要 trip_key（三元数组）与 creative_id"}, 400
+                        )
+                        return
+                    tk = (str(trip_key[0]), str(trip_key[1]), str(trip_key[2]))
+                    reviewer = str(body.get("reviewer", "") or body.get("issuer", ""))
+                    note = str(body.get("note", ""))
+                    if parsed.path == "/api/ad/review":
+                        self._send_json(
+                            console.ad.mark_reviewed(tk, creative, reviewer, note)
+                        )
+                    else:
+                        self._send_json(console.ad.issue_voucher(tk, creative, reviewer))
                 else:
                     self.send_error(404, "Not found")
+            except ValueError as exc:
+                self._send_json({"error": str(exc)}, 400)
             except Exception as exc:
                 self._send_json({"error": f"{type(exc).__name__}: {exc}"}, 500)
 
@@ -285,6 +358,8 @@ def serve(host: str = "127.0.0.1", port: int = 8765, *, console: WebConsole | No
     print(f"路网训练台已启动: http://{host}:{port}  (Ctrl+C 停止)")
     print("接口: /api/overview /api/trip?train=G101&time=08:00 /api/equivalence "
           "/api/order /api/checkpoint/state /api/bench")
+    print("广告: /api/ad/overview /api/ad/review /api/ad/vouchers /api/ad/underplayed "
+          "/api/ad/equiv /api/ad/blind /api/ad/idempotent /api/ad/perf")
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:

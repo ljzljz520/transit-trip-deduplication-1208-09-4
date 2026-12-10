@@ -485,7 +485,231 @@
     }
   });
 
+  /* ---------------- 车载广告实播结算 ---------------- */
+  const AD_CHECK_META = {
+    equiv: { url: "/api/ad/equiv", label: "识别等价（跨进程 + 倒序回传）" },
+    blind: { url: "/api/ad/blind", label: "40 份车载时钟录影盲测" },
+    idempotent: { url: "/api/ad/idempotent", label: "重复凭据 / 已结算行程幂等" },
+    perf: { url: () => "/api/ad/perf?vouchers=" + encodeURIComponent($("#ad-perf-n").value || "50000"),
+            label: "吞吐 / 幂等基准" },
+  };
+
+  async function adPost(path, body) {
+    return api(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body || {}),
+    });
+  }
+
+  function adStatusTag(item) {
+    if (item.reviewed && item.meets_contract) return '<span class="tag real">达标·已核对</span>';
+    if (item.meets_contract) return '<span class="tag discovered">达标·待核对</span>';
+    return '<span class="tag extra">欠播</span>';
+  }
+
+  async function loadAdOverview() {
+    try {
+      const d = await api("/api/ad/overview");
+      $("#ad-overview-meta").textContent =
+        `录影 ${d.suite_size} 份 · 已结算 ${d.settled_trip_count} 车次 · 欠播 ${d.underplayed_pending_count} 车次`;
+      $("#ad-summary").innerHTML = `
+        <div class="metric"><div class="m-label">录影总数</div><div class="m-value">${fmtInt(d.suite_size)}</div></div>
+        <div class="metric"><div class="m-label">已签凭证</div><div class="m-value good">${fmtInt(d.voucher_count)}</div></div>
+        <div class="metric"><div class="m-label">已结算车次</div><div class="m-value">${fmtInt(d.settled_trip_count)}</div></div>
+        <div class="metric"><div class="m-label">欠播车次</div><div class="m-value ${d.underplayed_pending_count ? "bad" : "good"}">${fmtInt(d.underplayed_pending_count)}</div></div>`;
+      const tbody = $("#ad-review-tbody");
+      if (!d.review_items.length) {
+        tbody.innerHTML = '<tr><td colspan="10" class="muted">暂无录影</td></tr>';
+        return;
+      }
+      tbody.innerHTML = d.review_items.map((it) => {
+        return `
+        <tr class="ad-row" data-tripkey='${esc(JSON.stringify(it.trip_key))}' data-creative="${esc(it.creative_id)}">
+          <td><b>${esc(it.vehicle_id)}</b></td>
+          <td class="mono">${esc(it.trip_key[2])}</td>
+          <td class="mono">${esc(it.creative_id)}</td>
+          <td class="num">${it.contracted_seconds}</td>
+          <td class="num">${it.valid_window_count}/${it.window_count}</td>
+          <td class="num">${fmtInt(it.valid_frames)}</td>
+          <td class="num">${fmt(it.valid_seconds, 2)}</td>
+          <td class="num">${it.receipt_count}/${it.duplicate_receipt_count}</td>
+          <td>${adStatusTag(it)}</td>
+          <td>
+            <button class="btn ad-detail-btn" style="padding:4px 9px;font-size:12px">逐窗</button>
+            <button class="btn primary ad-issue-btn" style="padding:4px 9px;font-size:12px"
+              ${!it.meets_contract ? "disabled" : ""}>签发</button>
+          </td>
+        </tr>`;
+      }).join("");
+    } catch (e) {
+      $("#ad-review-tbody").innerHTML =
+        `<tr><td colspan="10" class="muted">广告总览加载失败：${esc(e.message)}</td></tr>`;
+    }
+  }
+
+  async function loadAdVouchersAndUnder() {
+    try {
+      const [v, u] = await Promise.all([api("/api/ad/vouchers"), api("/api/ad/underplayed")]);
+      $("#ad-voucher-tbody").innerHTML = v.vouchers.length
+        ? v.vouchers.map((x) => `
+          <tr><td class="mono" title="${esc(x.voucher_id)}">${esc(x.voucher_id.slice(0, 22))}…</td>
+            <td>${esc(x.vehicle_id)}</td><td class="mono">${esc(x.creative_id)}</td>
+            <td class="num">${fmtInt(x.valid_frames)}</td>
+            <td class="num">${fmt(x.amount, 2)}</td></tr>`).join("")
+        : '<tr><td colspan="5" class="muted">暂无</td></tr>';
+      $("#ad-under-tbody").innerHTML = u.underplayed.length
+        ? u.underplayed.map((x) => `
+          <tr><td>${esc(x.vehicle_id)}</td><td class="mono">${esc(x.creative_id)}</td>
+            <td class="num">${x.contracted_seconds}</td>
+            <td class="num">${fmt(x.valid_seconds, 2)}</td>
+            <td class="num bad">${fmtInt(x.shortfall_frames)}</td></tr>`).join("")
+        : '<tr><td colspan="5" class="muted">暂无</td></tr>';
+    } catch (e) {
+      toast(e.message, true);
+    }
+  }
+
+  async function refreshAdAll() {
+    await loadAdOverview();
+    await loadAdVouchersAndUnder();
+  }
+
+  async function openAdDetail(tripKey, creative) {
+    const host = $("#ad-review-detail");
+    host.innerHTML = '<div class="detail-card"><p class="muted"><span class="spinner"></span>正在对齐播放回执与车载录像…</p></div>';
+    try {
+      const q = new URLSearchParams({
+        day: tripKey[0], vehicle: tripKey[1], trip: tripKey[2], creative,
+      });
+      const d = await api("/api/ad/review?" + q.toString());
+      const winRows = d.windows.map((w) => `
+        <tr>
+          <td class="mono">W${String(w.window_index).padStart(6, "0")}</td>
+          <td class="num mono">${w.start_frame}–${w.end_frame}</td>
+          <td class="num mono">${fmt(w.prob, 4)}</td>
+          <td>${w.valid ? '<span class="tag real">过线</span>' : '<span class="tag extra">未过线</span>'}</td>
+          <td class="num">${w.frame_count}</td>
+          <td class="mono">${(w.source_segment_ids || []).map(esc).join(", ") || "–"}</td>
+        </tr>`).join("");
+      const voucherHtml = d.voucher
+        ? `<div class="pass-banner">已签发凭证 <code>${esc(d.voucher.voucher_id)}</code>｜有效 ${fmtInt(d.voucher.valid_frames)} 帧｜金额 ${fmt(d.voucher.amount, 2)}</div>`
+        : (d.meets_contract
+            ? '<div class="pass-banner">有效时长达标，可签发结算凭证。</div>'
+            : '<div class="fail-banner">有效时长未达约定，应进欠播清单。</div>');
+      host.innerHTML = `
+        <div class="detail-card">
+          <div class="detail-head">
+            <h3>${esc(d.vehicle_id)} <span class="mono">${esc(d.trip_key[2])}</span></h3>
+            ${adStatusTag(d)}
+            <span class="badge info">${esc(d.creative_id)}</span>
+            <span class="badge ${d.settled ? "pass" : "idle"}">${d.settled ? "已结算（幂等锁定）" : "未结算"}</span>
+          </div>
+          <div class="kv-grid">
+            <div class="kv"><b>约定时长</b>${d.contracted_seconds} s</div>
+            <div class="kv"><b>有效时长</b>${fmt(d.valid_seconds, 2)} s（${fmtInt(d.valid_frames)} 帧）</div>
+            <div class="kv"><b>有效窗 / 总窗</b>${d.valid_window_count} / ${d.window_count}</div>
+            <div class="kv"><b>回执 / 重复折叠</b>${d.receipt_count} / ${d.duplicate_receipt_count}</div>
+            <div class="kv"><b>片段</b>${d.segment_ids.map(esc).join(", ") || "–"}</div>
+          </div>
+          ${voucherHtml}
+          <div class="table-wrap" style="margin-top:10px">
+            <table class="data-table">
+              <thead><tr><th>播放窗</th><th>车载时钟帧</th><th>有效概率</th><th>判定</th><th>帧数</th><th>来源片段</th></tr></thead>
+              <tbody>${winRows}</tbody>
+            </table>
+          </div>
+        </div>`;
+      host.scrollIntoView({ behavior: "smooth", block: "start" });
+    } catch (e) {
+      host.innerHTML = `<div class="detail-card"><p class="fail-banner">逐窗明细加载失败：${esc(e.message)}</p></div>`;
+    }
+  }
+
+  $("#ad-review-table").addEventListener("click", async (ev) => {
+    const row = ev.target.closest(".ad-row");
+    if (!row) return;
+    let tripKey;
+    try { tripKey = JSON.parse(row.dataset.tripkey); } catch (e) { return; }
+    const creative = row.dataset.creative;
+    if (ev.target.closest(".ad-detail-btn")) {
+      openAdDetail(tripKey, creative);
+    } else if (ev.target.closest(".ad-issue-btn")) {
+      try {
+        const v = await adPost("/api/ad/issue", { trip_key: tripKey, creative_id: creative, issuer: "web-auditor" });
+        toast("已签发凭证 " + v.voucher_id);
+        await refreshAdAll();
+        openAdDetail(tripKey, creative);
+      } catch (e) { toast(e.message, true); }
+    }
+  });
+
+  $("#btn-ad-settle").addEventListener("click", async (ev) => {
+    ev.currentTarget.disabled = true;
+    try {
+      const r = await adPost("/api/ad/settle", { issuer: "web-auditor" });
+      toast(`批量结算：新签 ${r.issued.length} 张，欠播 ${r.underplayed.length} 车次`);
+      await refreshAdAll();
+    } catch (e) { toast(e.message, true); }
+    finally { ev.currentTarget.disabled = false; }
+  });
+
+  $("#btn-ad-reset").addEventListener("click", async (ev) => {
+    ev.currentTarget.disabled = true;
+    try {
+      await adPost("/api/ad/reset", {});
+      $("#ad-review-detail").innerHTML = "";
+      $("#ad-check-result").innerHTML = '<p class="muted">点击任一判准按钮查看结果。</p>';
+      toast("盲测账本已重置");
+      await refreshAdAll();
+    } catch (e) { toast(e.message, true); }
+    finally { ev.currentTarget.disabled = false; }
+  });
+
+  $$("[data-ad-check]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const kind = btn.dataset.adCheck;
+      const meta = AD_CHECK_META[kind];
+      const url = typeof meta.url === "function" ? meta.url() : meta.url;
+      btn.disabled = true;
+      $("#ad-check-result").innerHTML =
+        `<p class="muted"><span class="spinner"></span>正在运行：${esc(meta.label)}…</p>`;
+      try {
+        const d = await api(url);
+        const passed = d.passed === true;
+        let body = "";
+        if (kind === "perf") {
+          body = `
+            <div class="metric-grid">
+              <div class="metric"><div class="m-label">凭证规模</div><div class="m-value">${fmtInt(d.n_vouchers)}</div></div>
+              <div class="metric"><div class="m-label">核对耗时</div><div class="m-value ${passed ? "good" : "bad"}">${fmt(d.elapsed_sec, 3)}s</div></div>
+              <div class="metric"><div class="m-label">时限</div><div class="m-value">${fmt(d.deadline_sec, 1)}s</div></div>
+              <div class="metric"><div class="m-label">吞吐</div><div class="m-value">${fmtInt(d.throughput_vps)}/s</div></div>
+              <div class="metric"><div class="m-label">凭证 / 欠播</div><div class="m-value">${fmtInt(d.voucher_count)} / ${fmtInt(d.underplayed_count)}</div></div>
+              <div class="metric"><div class="m-label">二次结算新增</div><div class="m-value good">${fmtInt(d.second_run_new_vouchers)}</div></div>
+            </div>
+            <p class="hint" style="margin-top:8px">${(d.notes || []).map(esc).join("<br>")}</p>`;
+        } else {
+          const metrics = Object.entries(d.metrics || {}).map(([k, val]) =>
+            `<tr><td>${esc(k)}</td><td class="num mono">${esc(String(val))}</td></tr>`).join("");
+          body = `
+            <div class="table-wrap"><table class="data-table">
+              <thead><tr><th>指标</th><th>值</th></tr></thead>
+              <tbody>${metrics}</tbody></table></div>
+            <p class="hint" style="margin-top:8px">${esc(d.detail || "")}</p>`;
+        }
+        $("#ad-check-result").innerHTML =
+          `<div class="${passed ? "pass-banner" : "fail-banner"}">${passed ? "✅ " : "❌ "}${esc(meta.label)}：${passed ? "通过" : "未通过"}</div>${body}`;
+      } catch (e) {
+        $("#ad-check-result").innerHTML = `<p class="fail-banner">${esc(e.message)}</p>`;
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  });
+
   /* ---------------- 启动 ---------------- */
   loadOverview();
   loadCheckpoint();
+  refreshAdAll();
 })();

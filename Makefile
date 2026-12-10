@@ -1,6 +1,6 @@
 PYTHON ?= python3
 
-.PHONY: verify test demo bench query serve clean
+.PHONY: verify test demo bench ad ad-no-perf ad-test query serve clean
 
 verify:
 	$(PYTHON) scripts/verify.py
@@ -16,6 +16,15 @@ demo:
 
 bench:
 	$(PYTHON) -m roadnet bench
+
+ad:
+	$(PYTHON) -m roadnet ad
+
+ad-no-perf:
+	$(PYTHON) -m roadnet ad --no-perf
+
+ad-test:
+	$(PYTHON) -m unittest tests.test_ad_model tests.test_ad_recognizer tests.test_ad_ledger tests.test_ad_scenario tests.test_ad_performance tests.test_ad_cli tests.test_ad_web -v
 
 query:
 	$(PYTHON) -m roadnet query --train G101 --time 08:00

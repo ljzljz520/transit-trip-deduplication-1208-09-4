@@ -222,6 +222,71 @@ def cmd_serve(args: argparse.Namespace) -> int:
     return serve(host=args.host, port=args.port)
 
 
+def _print_ad_check(c: dict[str, Any], index: int) -> None:
+    mark = "PASS" if c["passed"] else "FAIL"
+    print(f"\n[{index}] [{mark}] {c['name']}")
+    print(f"      {c['detail']}")
+    metrics = c.get("metrics")
+    if metrics:
+        for k, v in metrics.items():
+            print(f"        · {k}: {v}")
+
+
+def print_ad_report(report: dict[str, Any]) -> None:
+    print("=" * 78)
+    print(" 车载广告实播验收与结算 · 判准报告（Python 标准库，零第三方依赖）")
+    print("=" * 78)
+    for i, c in enumerate(report["checks"], start=1):
+        _print_ad_check(c, i)
+    perf = report.get("performance")
+    if perf:
+        print("\n" + "-" * 78)
+        print(" 吞吐/幂等基准")
+        for k, v in perf.items():
+            print(f"   {k}: {v}")
+    print("\n" + "=" * 78)
+    print(" 总判定：" + ("广告判准全部通过 ✅" if report["ok"] else "存在未通过项 ❌"))
+    print("=" * 78)
+
+
+def cmd_ad(args: argparse.Namespace) -> int:
+    from .ad import (
+        run_ad_acceptance,
+        run_ad_performance_check,
+        run_blind_audit_check,
+        run_idempotency_check,
+        run_recognizer_equivalence_check,
+    )
+
+    if args.scope == "perf":
+        result = run_ad_performance_check(args.vouchers)
+        if args.json:
+            print(json.dumps(result.to_dict(), ensure_ascii=False, indent=2))
+        else:
+            for note in result.notes:
+                print("  · " + note)
+            print(f"核对耗时 {result.elapsed_sec:.3f}s / 时限 {result.deadline_sec}s，"
+                  f"判定 {'PASS' if result.passed else 'FAIL'}")
+        return 0 if result.passed else 1
+
+    if args.scope == "equiv":
+        report = {"ok": False, "checks": [run_recognizer_equivalence_check()]}
+    elif args.scope == "blind":
+        report = {"ok": False, "checks": [run_blind_audit_check()]}
+    elif args.scope == "idempotent":
+        report = {"ok": False, "checks": [run_idempotency_check()]}
+    else:
+        report = run_ad_acceptance(
+            include_perf=not args.no_perf, perf_vouchers=args.vouchers
+        )
+    report["ok"] = all(c["passed"] for c in report["checks"])
+    if args.json:
+        print(json.dumps(report, ensure_ascii=False, indent=2, default=str))
+    else:
+        print_ad_report(report)
+    return 0 if report["ok"] else 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="roadnet",
@@ -258,6 +323,18 @@ def build_parser() -> argparse.ArgumentParser:
     ps.add_argument("--host", default="127.0.0.1")
     ps.add_argument("--port", type=int, default=8765)
     ps.set_defaults(func=cmd_serve)
+
+    pa = sub.add_parser("ad", help="车载广告实播验收与结算（等价/盲测/幂等/吞吐）")
+    pa.add_argument(
+        "--scope",
+        choices=["all", "equiv", "blind", "idempotent", "perf"],
+        default="all",
+        help="all=四项总验收（默认），其余为单项场景",
+    )
+    pa.add_argument("--vouchers", type=int, default=300_000, help="吞吐基准凭证规模")
+    pa.add_argument("--no-perf", action="store_true", help="总验收时跳过吞吐基准")
+    pa.add_argument("--json", action="store_true", help="输出机器可读 JSON")
+    pa.set_defaults(func=cmd_ad)
     return p
 
 

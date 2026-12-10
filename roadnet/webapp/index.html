@@ -29,6 +29,7 @@
   <button class="tab" data-tab="order">回传顺序试训</button>
   <button class="tab" data-tab="ckpt">判准 B · 检查点更正</button>
   <button class="tab" data-tab="perf">性能底线</button>
+  <button class="tab" data-tab="ad">车载广告实播结算</button>
 </nav>
 
 <main>
@@ -123,6 +124,69 @@
         <span id="bench-badge" class="badge idle">未运行</span>
       </div>
       <div id="bench-result" class="result-area"><p class="muted">点击运行，约 4–8 秒。</p></div>
+    </div>
+  </section>
+
+  <!-- ============ 车载广告实播结算 ============ -->
+  <section class="panel" id="tab-ad">
+    <div class="card">
+      <div class="card-head">
+        <h2>车载广告实播验收与结算 · 40 份带车载时钟录影</h2>
+        <p class="hint">逐车把播放回执与车载录像对齐：识别模型按 1 秒窗给有效播放概率，过线窗（概率 ≥ <code>0.5</code>）才累计有效时长；播够约定的行程签发结算凭证，没播满的进欠播清单。并排车辆各算各账，重复凭据只结一次。</p>
+      </div>
+      <div class="toolbar">
+        <button class="btn primary" id="btn-ad-settle">一键批量结算（达标出凭证 / 欠播归清单）</button>
+        <button class="btn ghost" id="btn-ad-reset">重置盲测账本</button>
+        <span class="hint" id="ad-overview-meta"></span>
+      </div>
+      <div class="metric-grid" id="ad-summary"></div>
+      <div class="table-wrap">
+        <table class="data-table" id="ad-review-table">
+          <thead><tr>
+            <th>车号</th><th>车次</th><th>广告素材</th><th>约定(s)</th>
+            <th>有效窗</th><th>有效帧</th><th>有效(s)</th><th>回执/重复</th>
+            <th>核对状态</th><th>操作</th>
+          </tr></thead>
+          <tbody id="ad-review-tbody"><tr><td colspan="10" class="muted">加载中…</td></tr></tbody>
+        </table>
+      </div>
+      <div id="ad-review-detail"></div>
+    </div>
+
+    <div class="two-col">
+      <div class="card">
+        <div class="card-head"><h2>结算凭证</h2><p class="hint">只对播够约定且未结算的行程签发，凭证时长只累加本车过线窗。</p></div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead><tr><th>凭证号</th><th>车号</th><th>素材</th><th>有效帧</th><th>金额</th></tr></thead>
+            <tbody id="ad-voucher-tbody"><tr><td colspan="5" class="muted">暂无</td></tr></tbody>
+          </table>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2>欠播清单</h2><p class="hint">有效时长未达约定，不予签发凭证。</p></div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead><tr><th>车号</th><th>素材</th><th>约定(s)</th><th>有效(s)</th><th>缺口帧</th></tr></thead>
+            <tbody id="ad-under-tbody"><tr><td colspan="5" class="muted">暂无</td></tr></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <h2>判准触发（识别等价 / 盲测 / 幂等 / 吞吐）</h2>
+        <p class="hint">等价场景把并排两车丢进独立推理进程并倒序回传，逐窗概率差须 ≤ <code>0.0002</code>；吞吐默认可缩规模运行以免长时间等待。</p>
+      </div>
+      <div class="toolbar">
+        <button class="btn" data-ad-check="equiv">识别等价（跨进程+倒序）</button>
+        <button class="btn" data-ad-check="blind">40 份盲测核对</button>
+        <button class="btn" data-ad-check="idempotent">凭据幂等</button>
+        <button class="btn" data-ad-check="perf">吞吐基准</button>
+        <label class="hint">凭证规模 <input id="ad-perf-n" type="number" value="50000" min="1000" step="1000" style="width:110px"></label>
+      </div>
+      <div id="ad-check-result" class="result-area"><p class="muted">点击任一判准按钮查看结果。</p></div>
     </div>
   </section>
 </main>
