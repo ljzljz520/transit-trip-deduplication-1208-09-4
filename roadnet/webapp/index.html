@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>路网训练台 · Road Network Training Bench</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <span class="brand-mark">轨</span>
+    <div>
+      <h1>路网训练台</h1>
+      <p class="subtitle">重复推送去重 · 真车/加班车身份分离 · 分区等价判准 · 检查点更正与版本发布</p>
+    </div>
+  </div>
+  <div class="top-stats" id="top-stats">
+    <div class="stat"><span class="stat-label">原始事件</span><span class="stat-value" id="stat-raw">–</span></div>
+    <div class="stat"><span class="stat-label">规范样本</span><span class="stat-value" id="stat-unique">–</span></div>
+    <div class="stat"><span class="stat-label">重送副本</span><span class="stat-value" id="stat-dup">–</span></div>
+    <div class="stat"><span class="stat-label">在网运力</span><span class="stat-value" id="stat-cap">–</span></div>
+  </div>
+</header>
+
+<nav class="tabs">
+  <button class="tab active" data-tab="ledger">车次台账与反查</button>
+  <button class="tab" data-tab="equiv">判准 A · 分区等价</button>
+  <button class="tab" data-tab="order">回传顺序试训</button>
+  <button class="tab" data-tab="ckpt">判准 B · 检查点更正</button>
+  <button class="tab" data-tab="perf">性能底线</button>
+</nav>
+
+<main>
+  <!-- ============ 车次台账 ============ -->
+  <section class="panel active" id="tab-ledger">
+    <div class="card">
+      <div class="card-head">
+        <h2>同线并排真车与新加加班车</h2>
+        <p class="hint">点击任意车次行，按 <code>(线路, 车次号, 发车时刻, 运营日)</code> 展开它实际进入训练的逐条边、贡献样本与全部重送副本。</p>
+      </div>
+      <div class="toolbar">
+        <label>车次号 <input id="q-train" type="text" value="G101" placeholder="如 G101 / G103 / G9991 / G201"></label>
+        <label>时刻 <input id="q-time" type="text" value="08:00" placeholder="如 08:00（可留空列出同班号）"></label>
+        <button class="btn primary" id="btn-query">反查边与训练贡献</button>
+        <button class="btn ghost" id="btn-reset-query">看全部车次</button>
+      </div>
+      <div id="trip-table-wrap" class="table-wrap">
+        <table class="data-table" id="trip-table">
+          <thead><tr>
+            <th>车次号</th><th>时刻</th><th>线路</th><th>状态</th><th>运力</th>
+            <th>停站</th><th>进训练边数</th><th>规范样本</th><th>推送副本</th><th></th>
+          </tr></thead>
+          <tbody id="trip-tbody"><tr><td colspan="10" class="muted">加载中…</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+    <div id="trip-detail"></div>
+  </section>
+
+  <!-- ============ 等价性 ============ -->
+  <section class="panel" id="tab-equiv">
+    <div class="card">
+      <div class="card-head">
+        <h2>判准 A：单进程集中 3 步 vs 双分区 + 跨区重送</h2>
+        <p class="hint">同一套零初始权重；基准只按真实车次集中更新 3 步；对照把乘客拆成两个分区并注入 9 条跨区重送 + 3 条区内重发。逐实体站对比留出集预测，上限 <code>0.0004</code>。</p>
+      </div>
+      <div class="toolbar">
+        <button class="btn primary" id="btn-equiv">运行等价判准</button>
+        <span id="equiv-badge" class="badge idle">未运行</span>
+        <span class="hint" id="equiv-meta"></span>
+      </div>
+      <div id="equiv-result" class="result-area"><p class="muted">点击按钮运行（确定性场景，约 1–2 秒）。</p></div>
+    </div>
+  </section>
+
+  <!-- ============ 顺序 ============ -->
+  <section class="panel" id="tab-order">
+    <div class="card">
+      <div class="card-head">
+        <h2>同一盘行程带 · 调换回传顺序反复试训</h2>
+        <p class="hint">规范排序（车次键 → 站序 → 上下车 → 样本号）后，梯度求和与回传顺序无关。可一键重跑四种顺序并与原始基准逐站对比。</p>
+      </div>
+      <div class="toolbar">
+        <button class="btn primary" id="btn-order-overview">运行四种顺序总览</button>
+      </div>
+      <div id="order-overview" class="result-area"></div>
+      <div class="order-buttons" id="order-buttons" style="display:none">
+        <button class="btn" data-order="original">原始顺序重跑</button>
+        <button class="btn" data-order="reverse">完全逆序重跑</button>
+        <button class="btn" data-order="shuffle7">打乱 seed=7</button>
+        <button class="btn" data-order="shuffle42">打乱 seed=42</button>
+      </div>
+      <div id="order-result" class="result-area"></div>
+    </div>
+  </section>
+
+  <!-- ============ 检查点 ============ -->
+  <section class="panel" id="tab-ckpt">
+    <div class="card">
+      <div class="card-head">
+        <h2>判准 B：检查点还原 · 跨区重送混合真实归属更正</h2>
+        <p class="hint">试带中 Q1/Q2/Q3 两站同见 G201@07:50，且已存在检查点 <code>CK-TRIAL-0001</code>。下一步把跨区重发与两条真正的车次归属更正（MIS 样本 G201 → G203@08:05）混在一起导入。</p>
+      </div>
+      <div class="toolbar">
+        <button class="btn primary" id="btn-ck-apply">① 导入混合批次并应用归属更正</button>
+        <button class="btn ghost" id="btn-ck-reset">重置试带</button>
+        <span id="ck-badge" class="badge idle">检查点已建立</span>
+      </div>
+      <div id="ck-state" class="result-area"><p class="muted">加载检查点状态…</p></div>
+    </div>
+  </section>
+
+  <!-- ============ 性能 ============ -->
+  <section class="panel" id="tab-perf">
+    <div class="card">
+      <div class="card-head">
+        <h2>性能底线：双核 50 万事件 · 8% 重送</h2>
+        <p class="hint">确定性生成 500,000 条上下车事件（460,000 规范样本 + 40,000 重送），测量导入去重 + 归因 + 规范化行的稳定吞吐；底线 ≥ 20,000 事件/秒。</p>
+      </div>
+      <div class="toolbar">
+        <button class="btn primary" id="btn-bench">运行 50 万事件基准（单进程核心管线）</button>
+        <span id="bench-badge" class="badge idle">未运行</span>
+      </div>
+      <div id="bench-result" class="result-area"><p class="muted">点击运行，约 4–8 秒。</p></div>
+    </div>
+  </section>
+</main>
+
+<footer class="footer">
+  <span>Road Network Training Bench · Python 标准库实现 · 确定性模型（每条有向边一个权重，3 步全批量梯度）</span>
+  <span>CLI：<code>python3 -m roadnet verify</code> · <code>make verify</code></span>
+</footer>
+
+<script src="/app.js"></script>
+</body>
+</html>
